@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>生字拼音消消樂</title>
+    <style>
+        :root {
+            --bg-color: #1a1a2e;
+            --bubble-char: #a2d2ff;
+            --bubble-pinyin: #bde0fe;
+            --selected-color: #f9d71c;
+            --error-color: #ffafcc;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--bg-color);
+            font-family: 'PingFang TC', sans-serif;
+            user-select: none;
+        }
+
+        #game-wrapper {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        #game-container {
+            position: relative;
+            width: 95%;
+            height: 90%;
+            max-width: 500px; /* 手機長方形感 */
+            background: rgba(255, 255, 255, 0.05);
+            border: 2px solid rgba(255, 255, 255, 0.2);
+            border-radius: 20px;
+            overflow: hidden;
+        }
+
+        .bubble {
+            position: absolute;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            border-radius: 50%;
+            cursor: pointer;
+            text-align: center;
+            font-weight: bold;
+            box-shadow: inset -5px -5px 15px rgba(0,0,0,0.2), 0 5px 15px rgba(0,0,0,0.3);
+            transition: transform 0.2s, background-color 0.3s;
+            z-index: 10;
+        }
+
+        .char-bubble { background-color: var(--bubble-char); color: #003049; }
+        .pinyin-bubble { background-color: var(--bubble-pinyin); color: #003049; font-size: 0.9rem; }
+
+        .selected {
+            background-color: var(--selected-color) !important;
+            transform: scale(1.2);
+            animation: pulse 1s infinite;
+            z-index: 20;
+        }
+
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(249, 215, 28, 0.7); }
+            70% { box-shadow: 0 0 0 15px rgba(249, 215, 28, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(249, 215, 28, 0); }
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 10px;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            color: white;
+            pointer-events: none;
+        }
+
+        #win-screen {
+            display: none;
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8);
+            color: white;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+
+        .restart-btn {
+            margin-top: 20px;
+            padding: 15px 40px;
+            font-size: 1.2rem;
+            background: var(--selected-color);
+            border: none;
+            border-radius: 30px;
+            color: #333;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-wrapper">
+        <div id="ui-layer">
+            <div id="score">剩餘泡泡: 32</div>
+        </div>
+
+        <div id="game-container"></div>
+
+        <div id="win-screen">
+            <h1>恭喜過關！</h1>
+            <p>所有的生字與拼音都配對成功了</p>
+            <button class="restart-btn" onclick="location.reload()">再玩一次</button>
+        </div>
+    </div>
+
+<script>
+    const vocabulary = [
+        {c: "功夫", p: "gōngfu"}, {c: "叫", p: "jiào"}, {c: "推", p: "tuī"}, 
+        {c: "體育館", p: "tǐyùguǎn"}, {c: "太極拳", p: "tàijíquán"}, {c: "師父", p: "shīfu"},
+        {c: "天分", p: "tiānfèn"}, {c: "懂", p: "dǒng"}, {c: "起來", p: "qǐlái"},
+        {c: "動作", p: "dòngzuò"}, {c: "輕", p: "qīng"}, {c: "腿", p: "tuǐ"},
+        {c: "走不了", p: "zǒubuliǎo"}, {c: "興趣", p: "xìngqù"}, {c: "借", p: "jiè"}, {c: "有", p: "yǒu"}
+    ];
+
+    const container = document.getElementById('game-container');
+    const scoreDisplay = document.getElementById('score');
+    let bubbles = [];
+    let selectedBubble = null;
+    let audioCtx = null;
+
+    // 音效合成
+    function playPopSound() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const oscillator = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+
+        oscillator.type = 'sine';
+        oscillator.frequency.setValueAtTime(600, audioCtx.currentTime);
+        oscillator.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.1);
+
+        gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+
+        oscillator.start();
+        oscillator.stop(audioCtx.currentTime + 0.1);
+    }
+
+    class Bubble {
+        constructor(text, pairId, type) {
+            this.text = text;
+            this.pairId = pairId;
+            this.type = type; // 'char' or 'pinyin'
+            
+            this.element = document.createElement('div');
+            this.element.className = `bubble ${type}-bubble`;
+            this.element.innerText = text;
+            
+            // 隨機初始位置與速度
+            const size = type === 'char' ? 70 : 85; // 拼音泡泡稍微大一點以容納文字
+            this.radius = size / 2;
+            this.x = Math.random() * (container.clientWidth - size);
+            this.y = Math.random() * (container.clientHeight - size);
+            this.vx = (Math.random() - 0.5) * 1.5;
+            this.vy = (Math.random() - 0.5) * 1.5;
+
+            this.element.style.width = size + 'px';
+            this.element.style.height = size + 'px';
+            
+            this.element.onclick = (e) => this.handleClick(e);
+            container.appendChild(this.element);
+        }
+
+        update() {
+            this.x += this.vx;
+            this.y += this.vy;
+
+            // 邊界反彈
+            if (this.x <= 0 || this.x >= container.clientWidth - this.radius * 2) this.vx *= -1;
+            if (this.y <= 0 || this.y >= container.clientHeight - this.radius * 2) this.vy *= -1;
+
+            this.element.style.transform = `translate(${this.x}px, ${this.y}px)`;
+        }
+
+        handleClick(e) {
+            if (selectedBubble === this) {
+                this.element.classList.remove('selected');
+                selectedBubble = null;
+                return;
+            }
+
+            if (!selectedBubble) {
+                this.element.classList.add('selected');
+                selectedBubble = this;
+            } else {
+                if (selectedBubble.pairId === this.pairId && selectedBubble.type !== this.type) {
+                    // 配對成功
+                    playPopSound();
+                    this.remove();
+                    selectedBubble.remove();
+                    bubbles = bubbles.filter(b => b !== this && b !== selectedBubble);
+                    selectedBubble = null;
+                    updateScore();
+                } else {
+                    // 配對失敗
+                    const prev = selectedBubble;
+                    this.element.style.backgroundColor = 'var(--error-color)';
+                    prev.element.style.backgroundColor = 'var(--error-color)';
+                    selectedBubble = null;
+                    
+                    setTimeout(() => {
+                        this.element.style.backgroundColor = '';
+                        prev.element.style.backgroundColor = '';
+                        this.element.classList.remove('selected');
+                        prev.element.classList.remove('selected');
+                    }, 500);
+                }
+            }
+        }
+
+        remove() {
+            this.element.style.transform += ' scale(0)';
+            setTimeout(() => this.element.remove(), 200);
+        }
+    }
+
+    function init() {
+        vocabulary.forEach((item, index) => {
+            bubbles.push(new Bubble(item.c, index, 'char'));
+            bubbles.push(new Bubble(item.p, index, 'pinyin'));
+        });
+        animate();
+    }
+
+    function animate() {
+        bubbles.forEach(b => b.update());
+        requestAnimationFrame(animate);
+    }
+
+    function updateScore() {
+        scoreDisplay.innerText = `剩餘泡泡: ${bubbles.length}`;
+        if (bubbles.length === 0) {
+            document.getElementById('win-screen').style.display = 'flex';
+        }
+    }
+
+    window.onload = init;
+</script>
+</body>
+</html>
